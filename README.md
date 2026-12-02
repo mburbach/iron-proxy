@@ -464,10 +464,13 @@ accounting path. Supported formats are the OpenAI Responses API
 server-sent events or as a single JSON body.
 
 Hosts, methods, and paths are matched with the same `rules` syntax as
-`allowlist` and `secrets`. `request_header` optionally copies one request
-header (for example a client-supplied request ID) into the annotations as
-`header:<Canonical-Name>`. `max_event_bytes` caps the size of one SSE event's
-data or of a JSON body that is inspected; it defaults to 4 MiB.
+`allowlist` and `secrets`. `max_event_bytes` caps the size of one SSE event's
+data or of a JSON body that is inspected; it defaults to 4 MiB. JSON bodies are
+held in memory up to `max_event_bytes` per response while they stream, and SSE
+keeps at most one event of that size.
+
+To correlate usage with a client request ID, use the `annotate` transform, which
+records request headers in the same audit entry (see [Annotate](#annotate)).
 
 The transform never buffers or delays the response. It watches the bytes as
 they stream to the client and adds its annotations to the transform's entry in
@@ -483,7 +486,7 @@ than `text/event-stream` or `application/json` get no usage annotations.
 
 | `usage_status`         | Meaning                                                                                                |
 | ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| `complete`             | The final usage was seen (`response.completed`/`response.incomplete`, `message_stop`, or a JSON body). |
+| `complete`             | The final usage was seen (`response.completed`/`response.incomplete`/`response.failed`, `message_stop`, or a JSON body). |
 | `partial`              | Anthropic stream with usage but no `message_stop`, for example an aborted stream. Counts may be low.   |
 | `none`                 | No usage seen, for example the stream aborted before the final event.                                  |
 | `too_large`            | An event or body exceeded `max_event_bytes` before any usage was seen.                                 |
@@ -493,7 +496,6 @@ than `text/event-stream` or `application/json` get no usage annotations.
 transforms:
   - name: usage_capture
     config:
-      request_header: x-client-request-id
       max_event_bytes: 4194304
       rules:
         - host: "api.openai.com"

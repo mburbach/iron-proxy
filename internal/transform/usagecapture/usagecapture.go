@@ -22,14 +22,12 @@ func init() {
 
 type usageConfig struct {
 	Rules         []hostmatch.RuleConfig `yaml:"rules"`
-	RequestHeader string                 `yaml:"request_header"`
 	MaxEventBytes int                    `yaml:"max_event_bytes"`
 }
 
 // UsageCapture reads token usage from matching upstream responses.
 type UsageCapture struct {
 	rules         []hostmatch.Rule
-	requestHeader string
 	maxEventBytes int
 }
 
@@ -52,7 +50,7 @@ func newFromConfig(cfg usageConfig) (*UsageCapture, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &UsageCapture{rules: rules, requestHeader: cfg.RequestHeader, maxEventBytes: cfg.MaxEventBytes}, nil
+	return &UsageCapture{rules: rules, maxEventBytes: cfg.MaxEventBytes}, nil
 }
 
 func (u *UsageCapture) Name() string { return "usage_capture" }
@@ -68,12 +66,6 @@ func (u *UsageCapture) TransformResponse(_ context.Context, tctx *transform.Tran
 	continueResult := &transform.TransformResult{Action: transform.ActionContinue}
 	if !hostmatch.MatchAnyRule(u.rules, req) {
 		return continueResult, nil
-	}
-
-	if u.requestHeader != "" {
-		if v := req.Header.Get(u.requestHeader); v != "" {
-			tctx.Annotate("header:"+http.CanonicalHeaderKey(u.requestHeader), v)
-		}
 	}
 
 	mode, ok := bodyMode(resp.Header.Get("Content-Type"))
