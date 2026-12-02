@@ -129,3 +129,7 @@ func RequireBufferedBody(body io.ReadCloser) *BufferedBody {
 	}
 	return b
 }
+
+// Tee makes every byte delivered by StreamingReader also go to w.
+// STUB: not implemented yet.
+func (b *BufferedBody) Tee(w io.Writer) {}

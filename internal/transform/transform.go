@@ -249,3 +249,8 @@ type Transformer interface {
 	// Returning ActionReject or ActionStub replaces the upstream response with TransformResult.Response.
 	TransformResponse(ctx context.Context, tctx *TransformContext, req *http.Request, resp *http.Response) (*TransformResult, error)
 }
+
+// AnnotateDeferred registers fn so its result is merged into the current
+// transform's annotations when the audit entry is emitted.
+// STUB: not implemented yet.
+func (tctx *TransformContext) AnnotateDeferred(fn func() map[string]any) {}
