@@ -59,6 +59,7 @@ func (p *Pipeline) ProcessRequest(ctx context.Context, tctx *TransformContext, r
 			Name:        t.Name(),
 			Duration:    dur,
 			Annotations: tctx.DrainAnnotations(),
+			deferred:    tctx.drainDeferred(),
 		}
 
 		if err != nil {
@@ -97,6 +98,7 @@ func (p *Pipeline) ProcessResponse(ctx context.Context, tctx *TransformContext, 
 			Name:        t.Name(),
 			Duration:    dur,
 			Annotations: tctx.DrainAnnotations(),
+			deferred:    tctx.drainDeferred(),
 		}
 
 		if err != nil {
@@ -118,10 +120,34 @@ func (p *Pipeline) ProcessResponse(ctx context.Context, tctx *TransformContext, 
 	return resp, nil
 }
 
-// EmitAudit calls the registered audit callback if one is set.
+// EmitAudit evaluates deferred annotations (see TransformContext.AnnotateDeferred)
+// and then calls the registered audit callback if one is set. Call it once per
+// result, after the response body has been written.
 func (p *Pipeline) EmitAudit(result *PipelineResult) {
-	if p.onComplete != nil {
-		p.onComplete(result)
+	if p.onComplete == nil {
+		return
+	}
+	if result != nil {
+		resolveDeferred(result.RequestTransforms)
+		resolveDeferred(result.ResponseTransforms)
+	}
+	p.onComplete(result)
+}
+
+// resolveDeferred runs each trace's deferred functions once and merges their
+// results into the trace's annotations.
+func resolveDeferred(traces []TransformTrace) {
+	for i := range traces {
+		tr := &traces[i]
+		for _, fn := range tr.deferred {
+			for k, v := range fn() {
+				if tr.Annotations == nil {
+					tr.Annotations = make(map[string]any)
+				}
+				tr.Annotations[k] = v
+			}
+		}
+		tr.deferred = nil
 	}
 }
 

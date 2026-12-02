@@ -229,6 +229,7 @@ Transforms run in order. Built-in transforms:
 | `allowlist`    | Permits requests to matching domains/CIDRs; rejects everything else (403).                                              |
 | `secrets`      | Scans headers (and optionally query, path, or body) for proxy tokens and swaps in real secrets from environment variables. |
 | `body_capture` | Records decoded request bodies of matching hosts as `request_body` audit fields. Observation-only; never rejects.       |
+| `usage_capture` | Records LLM token usage from matching responses (OpenAI Responses, Anthropic Messages) as audit annotations. Observation-only; never buffers or delays the stream. |
 
 ## Configuration
 
@@ -452,6 +453,51 @@ transforms:
         - host: "api.openai.com"
           methods: ["POST"]
           paths: ["/v1/chat/completions"]
+```
+
+### Usage capture
+
+Reads the token usage an LLM provider reports in its responses and adds it to
+the audit entry, so spend can be attributed per request without a second
+accounting path. Supported formats are the OpenAI Responses API
+(`openai_responses`) and the Anthropic Messages API (`anthropic_messages`), as
+server-sent events or as a single JSON body.
+
+Hosts, methods, and paths are matched with the same `rules` syntax as
+`allowlist` and `secrets`. `request_header` optionally copies one request
+header (for example a client-supplied request ID) into the annotations as
+`header:<Canonical-Name>`. `max_event_bytes` caps the size of one SSE event's
+data or of a JSON body that is inspected; it defaults to 4 MiB.
+
+The transform never buffers or delays the response. It watches the bytes as
+they stream to the client and adds its annotations to the transform's entry in
+`response_transforms` once the response has been written. Bodies it cannot
+parse never affect the response itself. Responses with a `Content-Type` other
+than `text/event-stream` or `application/json` get no usage annotations.
+
+| Annotation     | Meaning                                                                                      |
+| -------------- | -------------------------------------------------------------------------------------------- |
+| `usage_status` | One of the values below.                                                                     |
+| `usage_format` | `openai_responses` or `anthropic_messages`. Only set when the format was recognized.         |
+| `usage`        | The provider's usage object, unchanged. Only set when usage was seen.                        |
+
+| `usage_status`         | Meaning                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `complete`             | The final usage was seen (`response.completed`/`response.incomplete`, `message_stop`, or a JSON body). |
+| `partial`              | Anthropic stream with usage but no `message_stop`, for example an aborted stream. Counts may be low.   |
+| `none`                 | No usage seen, for example the stream aborted before the final event.                                  |
+| `too_large`            | An event or body exceeded `max_event_bytes` before any usage was seen.                                 |
+| `unsupported_encoding` | The response has a `Content-Encoding` other than `identity`. Compressed bodies are not decoded.        |
+
+```yaml
+transforms:
+  - name: usage_capture
+    config:
+      request_header: x-client-request-id
+      max_event_bytes: 4194304
+      rules:
+        - host: "api.openai.com"
+        - host: "api.anthropic.com"
 ```
 
 ### Secrets
