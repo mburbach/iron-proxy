@@ -1,0 +1,1 @@
+{"id":"resp_01","object":"response","status":"completed","model":"gpt-5","output":[{"type":"message","id":"msg_01","role":"assistant","content":[{"type":"output_text","text":"Hello world"}]}],"usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":64},"output_tokens":35,"output_tokens_details":{"reasoning_tokens":12},"total_tokens":155}}
