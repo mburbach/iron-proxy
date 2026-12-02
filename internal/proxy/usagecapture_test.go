@@ -20,7 +20,6 @@ import (
 
 const usageCaptureConfig = `rules:
   - host: 127.0.0.1
-request_header: x-client-request-id
 `
 
 // startUsageCaptureProxy starts a proxy with the usage_capture transform and
@@ -64,7 +63,6 @@ func usageRequest(t *testing.T, httpAddr string, upstream *httptest.Server) *htt
 	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://%s/v1/responses", httpAddr), strings.NewReader(`{"model":"gpt-5"}`))
 	require.NoError(t, err)
 	req.Host = upstream.Listener.Addr().String()
-	req.Header.Set("X-Client-Request-Id", "req-7")
 	return req
 }
 
@@ -134,7 +132,6 @@ func TestUsageCapture_SSEStreamNotDelayed(t *testing.T) {
 	ann := result.ResponseTransforms[0].Annotations
 	require.Equal(t, "complete", ann["usage_status"])
 	require.Equal(t, "openai_responses", ann["usage_format"])
-	require.Equal(t, "req-7", ann["header:X-Client-Request-Id"])
 	usage, ok := ann["usage"].(map[string]any)
 	require.True(t, ok, "usage must be a map, got %T", ann["usage"])
 	require.EqualValues(t, 120, usage["input_tokens"])

@@ -71,7 +71,6 @@ type input struct {
 	host        string
 	contentType string
 	encoding    string
-	headers     map[string]string
 	body        []byte
 	abort       bool // source returns an error after body instead of EOF
 	chunk       int  // max bytes per source Read, 0 = unlimited
@@ -95,9 +94,6 @@ func run(t *testing.T, u *UsageCapture, in input) outcome {
 	}
 
 	req := httptest.NewRequest(http.MethodPost, "https://"+in.host+"/v1/responses", nil)
-	for k, v := range in.headers {
-		req.Header.Set(k, v)
-	}
 	req.Body = transform.NewBufferedBody(req.Body, 0)
 
 	var src io.Reader = bytes.NewReader(in.body)
@@ -169,6 +165,8 @@ func TestUsageCapture_Formats(t *testing.T) {
 		{"openai sse completed", "openai_completed.sse", sse, false, "complete", "openai_responses", openaiUsage},
 		{"openai sse incomplete", "openai_incomplete.sse", sse, false, "complete", "openai_responses",
 			`{"input_tokens":200,"input_tokens_details":{"cached_tokens":64},"output_tokens":35,"output_tokens_details":{"reasoning_tokens":12},"total_tokens":235}`},
+		{"openai sse failed", "openai_failed.sse", sse, false, "complete", "openai_responses",
+			`{"input_tokens":50,"input_tokens_details":{"cached_tokens":0},"output_tokens":3,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":53}`},
 		{"openai sse aborted", "openai_aborted.sse", sse, true, "none", "openai_responses", ""},
 		{"anthropic sse full", "anthropic_full.sse", sse, false, "complete", "anthropic_messages", anthropicUsage},
 		{"anthropic sse aborted after message_start", "anthropic_aborted.sse", sse, true, "partial", "anthropic_messages",
@@ -211,6 +209,8 @@ func TestUsageCapture_ChunkSizes(t *testing.T) {
 		wantStatus string
 	}{
 		{"openai sse", "openai_completed.sse", "text/event-stream", openaiUsage, "complete"},
+		{"openai sse failed", "openai_failed.sse", "text/event-stream",
+			`{"input_tokens":50,"input_tokens_details":{"cached_tokens":0},"output_tokens":3,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":53}`, "complete"},
 		{"anthropic sse", "anthropic_full.sse", "text/event-stream", anthropicUsage, "complete"},
 		{"openai json", "openai.json", "application/json", openaiUsage, "complete"},
 		{"anthropic json", "anthropic.json", "application/json", anthropicUsage, "complete"},
@@ -331,43 +331,17 @@ func TestUsageCapture_OtherContentTypeNoUsageAnnotations(t *testing.T) {
 }
 
 func TestUsageCapture_NonMatchingHost(t *testing.T) {
-	u := newUsageCapture(t, usageConfig{RequestHeader: "x-client-request-id"})
+	u := newUsageCapture(t, usageConfig{})
 	body := fixture(t, "openai_completed.sse")
 
 	out := run(t, u, input{
 		host:        "example.com",
 		contentType: "text/event-stream",
-		headers:     map[string]string{"X-Client-Request-Id": "abc"},
 		body:        body,
 	})
 
 	require.Empty(t, out.annotations)
 	require.Equal(t, body, out.delivered)
-}
-
-func TestUsageCapture_RequestHeader(t *testing.T) {
-	tests := []struct {
-		name    string
-		headers map[string]string
-		want    any
-	}{
-		{"present", map[string]string{"X-Client-Request-Id": "req-42"}, "req-42"},
-		{"absent", nil, nil},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			u := newUsageCapture(t, usageConfig{RequestHeader: "x-client-request-id"})
-
-			out := run(t, u, input{contentType: "application/json", headers: tc.headers, body: fixture(t, "openai.json")})
-
-			if tc.want == nil {
-				require.NotContains(t, out.annotations, "header:X-Client-Request-Id")
-			} else {
-				require.Equal(t, tc.want, out.annotations["header:X-Client-Request-Id"])
-			}
-			require.Equal(t, "complete", out.annotations["usage_status"])
-		})
-	}
 }
 
 func TestFactory(t *testing.T) {
@@ -376,9 +350,9 @@ func TestFactory(t *testing.T) {
 		yaml    string
 		wantErr string
 	}{
-		{"valid", "rules:\n  - host: api.openai.com\nrequest_header: x-client-request-id\nmax_event_bytes: 1024\n", ""},
+		{"valid", "rules:\n  - host: api.openai.com\nmax_event_bytes: 1024\n", ""},
 		{"valid defaults", "rules:\n  - host: api.openai.com\n", ""},
-		{"missing rules", "request_header: x-request-id\n", "rule"},
+		{"missing rules", "max_event_bytes: 1024\n", "rule"},
 		{"empty rules", "rules: []\n", "rule"},
 		{"negative max_event_bytes", "rules:\n  - host: api.openai.com\nmax_event_bytes: -1\n", "max_event_bytes"},
 	}

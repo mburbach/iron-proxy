@@ -28,7 +28,8 @@ func newParsers() []formatParser {
 }
 
 // openAIResponses parses the OpenAI Responses API. Streams end with a
-// response.completed or response.incomplete event carrying response.usage.
+// response.completed, response.incomplete or response.failed event carrying
+// response.usage.
 type openAIResponses struct {
 	usage map[string]any
 }
@@ -40,7 +41,7 @@ func (*openAIResponses) claims(eventType string) bool {
 }
 
 func (*openAIResponses) wantsData(eventType string) bool {
-	return eventType == "response.completed" || eventType == "response.incomplete"
+	return eventType == "response.completed" || eventType == "response.incomplete" || eventType == "response.failed"
 }
 
 func (p *openAIResponses) onEvent(_ string, data []byte) {
