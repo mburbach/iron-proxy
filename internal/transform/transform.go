@@ -98,6 +98,10 @@ type TransformContext struct {
 	// annotations is written by transforms via Annotate and read by the pipeline
 	// to build TransformTrace. Not exported — transforms use the Annotate method.
 	annotations map[string]any
+
+	// deferred holds functions registered via AnnotateDeferred. The pipeline
+	// moves them onto the TransformTrace and runs them in EmitAudit.
+	deferred []func() map[string]any
 }
 
 // TunnelInfo carries metadata from the CONNECT/SOCKS5 tunnel that established
@@ -225,6 +229,10 @@ type TransformTrace struct {
 	Duration    time.Duration
 	Err         error
 	Annotations map[string]any
+
+	// deferred are evaluated once by Pipeline.EmitAudit and merged into
+	// Annotations.
+	deferred []func() map[string]any
 }
 
 // TransformResult controls what happens after a transform runs.
@@ -251,6 +259,17 @@ type Transformer interface {
 }
 
 // AnnotateDeferred registers fn so its result is merged into the current
-// transform's annotations when the audit entry is emitted.
-// STUB: not implemented yet.
-func (tctx *TransformContext) AnnotateDeferred(fn func() map[string]any) {}
+// transform's annotations when the audit entry is emitted rather than when the
+// trace is built. Use it for facts that are only known after the body has been
+// streamed to the client. fn runs once, on the goroutine that calls
+// Pipeline.EmitAudit, and its keys override annotations of the same name.
+func (tctx *TransformContext) AnnotateDeferred(fn func() map[string]any) {
+	tctx.deferred = append(tctx.deferred, fn)
+}
+
+// drainDeferred returns and clears the registered deferred annotation funcs.
+func (tctx *TransformContext) drainDeferred() []func() map[string]any {
+	d := tctx.deferred
+	tctx.deferred = nil
+	return d
+}

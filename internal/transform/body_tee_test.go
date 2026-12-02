@@ -91,7 +91,7 @@ func TestBufferedBody_TeeDoesNotBuffer(t *testing.T) {
 
 func TestBufferedBody_TeeSeesBytesAsTheyAreRead(t *testing.T) {
 	pr, pw := io.Pipe()
-	defer pr.Close()
+	defer func() { _ = pr.Close() }() // closing the read end of an in-memory pipe cannot fail
 	b := NewBufferedBody(pr, 0)
 	var observed bytes.Buffer
 	b.Tee(&observed)

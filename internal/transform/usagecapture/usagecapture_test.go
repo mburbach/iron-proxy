@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -260,6 +261,40 @@ func TestUsageCapture_TooLarge(t *testing.T) {
 			require.NotContains(t, out.annotations, "usage")
 			require.Equal(t, body, out.delivered)
 			require.NoError(t, out.readErr)
+		})
+	}
+}
+
+// An oversized event after usage was seen must not downgrade the result.
+func TestUsageCapture_OversizedEventAfterUsageKeepsStatus(t *testing.T) {
+	big := strings.Repeat("x", 300)
+	tests := []struct {
+		name       string
+		body       string
+		wantStatus string
+	}{
+		{
+			"anthropic partial",
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":25}}}\n\n" +
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"text\":\"" + big + "\"}}\n\n",
+			"partial",
+		},
+		{
+			"openai complete",
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":1}}}\n\n" +
+				"event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"pad\":\"" + big + "\"}\n\n",
+			"complete",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			u := newUsageCapture(t, usageConfig{MaxEventBytes: 200})
+
+			out := run(t, u, input{contentType: "text/event-stream", body: []byte(tc.body)})
+
+			require.Equal(t, tc.wantStatus, out.annotations["usage_status"])
+			require.Contains(t, out.annotations, "usage")
+			require.Equal(t, tc.body, string(out.delivered))
 		})
 	}
 }

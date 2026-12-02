@@ -1,6 +1,7 @@
 package transform
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -188,8 +189,11 @@ func annotationsValue(annotations map[string]any) attribute.Value {
 	if err != nil {
 		return attribute.StringValue("{}")
 	}
+	// UseNumber keeps integers (e.g. token counts) from being widened to float64.
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
 	var normalized any
-	if err := json.Unmarshal(data, &normalized); err != nil {
+	if err := dec.Decode(&normalized); err != nil {
 		return attribute.StringValue("{}")
 	}
 	return toLogValue(normalized)
@@ -209,6 +213,15 @@ func toLogValue(v any) attribute.Value {
 		return attribute.Int64Value(x)
 	case float64:
 		return attribute.Float64Value(x)
+	case json.Number:
+		if i, err := x.Int64(); err == nil {
+			return attribute.Int64Value(i)
+		}
+		f, err := x.Float64()
+		if err != nil {
+			return attribute.StringValue(x.String())
+		}
+		return attribute.Float64Value(f)
 	case []any:
 		vals := make([]attribute.Value, len(x))
 		for i, item := range x {

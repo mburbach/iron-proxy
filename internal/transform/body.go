@@ -24,6 +24,7 @@ type BufferedBody struct {
 	data     []byte
 	pos      int
 	maxBytes int64
+	tees     []io.Writer // protected by mu
 }
 
 // NewBufferedBody wraps an io.ReadCloser for lazy buffering. maxBytes caps
@@ -92,12 +93,27 @@ func (b *BufferedBody) StreamingReader() io.Reader {
 	if b.original != nil {
 		r := b.original
 		b.original = nil
-		return r
+		return b.withTees(r)
 	}
 	b.mu.Lock()
 	pos := b.pos
 	b.mu.Unlock()
-	return bytes.NewReader(b.data[pos:])
+	return b.withTees(bytes.NewReader(b.data[pos:]))
+}
+
+// withTees wraps r so that every byte read is also written to the registered
+// tee writers.
+func (b *BufferedBody) withTees(r io.Reader) io.Reader {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch len(b.tees) {
+	case 0:
+		return r
+	case 1:
+		return io.TeeReader(r, b.tees[0])
+	default:
+		return io.TeeReader(r, io.MultiWriter(b.tees...))
+	}
 }
 
 // Len returns the total size of the buffered body, or -1 if the body has not
@@ -130,6 +146,12 @@ func RequireBufferedBody(body io.ReadCloser) *BufferedBody {
 	return b
 }
 
-// Tee makes every byte delivered by StreamingReader also go to w.
-// STUB: not implemented yet.
-func (b *BufferedBody) Tee(w io.Writer) {}
+// Tee registers w to receive every byte that StreamingReader delivers, as it
+// is delivered. It does not read or buffer the body, so the stream stays
+// unbuffered. Write errors from w are returned to the reader of the stream, so
+// w should not fail. Tee must be called before StreamingReader.
+func (b *BufferedBody) Tee(w io.Writer) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tees = append(b.tees, w)
+}

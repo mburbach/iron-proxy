@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -59,7 +61,54 @@ func (u *UsageCapture) TransformRequest(_ context.Context, _ *transform.Transfor
 	return &transform.TransformResult{Action: transform.ActionContinue}, nil
 }
 
-// TransformResponse is a STUB: it does nothing yet.
-func (u *UsageCapture) TransformResponse(_ context.Context, _ *transform.TransformContext, _ *http.Request, _ *http.Response) (*transform.TransformResult, error) {
-	return &transform.TransformResult{Action: transform.ActionContinue}, nil
+// TransformResponse attaches a usage observer to the response body. It never
+// reads the body: the observer sees the bytes as the proxy streams them to the
+// client, and its findings are added to the audit entry once that is done.
+func (u *UsageCapture) TransformResponse(_ context.Context, tctx *transform.TransformContext, req *http.Request, resp *http.Response) (*transform.TransformResult, error) {
+	continueResult := &transform.TransformResult{Action: transform.ActionContinue}
+	if !hostmatch.MatchAnyRule(u.rules, req) {
+		return continueResult, nil
+	}
+
+	if u.requestHeader != "" {
+		if v := req.Header.Get(u.requestHeader); v != "" {
+			tctx.Annotate("header:"+http.CanonicalHeaderKey(u.requestHeader), v)
+		}
+	}
+
+	mode, ok := bodyMode(resp.Header.Get("Content-Type"))
+	if !ok {
+		return continueResult, nil
+	}
+
+	if enc := resp.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(strings.TrimSpace(enc), "identity") {
+		tctx.AnnotateDeferred(func() map[string]any {
+			return map[string]any{"usage_status": statusUnsupportedEncoding}
+		})
+		return continueResult, nil
+	}
+
+	maxBytes := u.maxEventBytes
+	if maxBytes == 0 {
+		maxBytes = defaultMaxEventBytes
+	}
+	obs := newObserver(mode, maxBytes)
+	transform.RequireBufferedBody(resp.Body).Tee(obs)
+	tctx.AnnotateDeferred(obs.annotations)
+	return continueResult, nil
+}
+
+// bodyMode maps a Content-Type header to the way its body is observed.
+func bodyMode(contentType string) (mode, bool) {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return 0, false
+	}
+	switch mediaType {
+	case "text/event-stream":
+		return modeSSE, true
+	case "application/json":
+		return modeJSON, true
+	}
+	return 0, false
 }
